@@ -1,108 +1,88 @@
-# Kubernetes CPU & Memory Workload Lab
+# Kubernetes Resource Workload Lab (v0.2)
 
-A small Node.js HTTP service that creates **real, bounded CPU and memory workloads** for Kubernetes resource-management training. It is a workload generator, not a production business application.
+A bounded Node.js workload app for teaching Kubernetes CPU/memory requests, limits, scheduling, CPU throttling and OOMKilled behavior. Use only in a private training cluster.
 
-## What it demonstrates
-
-- CPU-heavy numerical work in a worker thread (`GET /work/cpu?seconds=20`).
-- Real memory allocation retained for a short period (`POST /work/memory?mib=256&holdSeconds=30`).
-- Current process RSS, heap, external memory and retained workload (`GET /status`).
-- Releasing retained memory (`POST /work/release`).
-- Kubernetes requests, limits, CPU throttling, memory limits and OOMKilled behavior.
-
-The endpoints have hard bounds: CPU jobs are 1–60 seconds, at most two concurrent jobs; memory requests are 1–400 MiB, at most 400 MiB retained total, and held for 1–120 seconds. This reduces the chance of accidentally exhausting a training node. Still, run it only in a private lab namespace and monitor the node.
-
-## 1. Build and run locally
+## 1. Build and push
 
 ```bash
-docker build -t k8s-resource-workload-lab:v1 .
-docker run --rm -p 3000:3000 --memory=768m --cpus=2 k8s-resource-workload-lab:v1
+docker build -t rajvam6806/k8s-resource-workload-lab1:0.2 .
+docker push rajvam6806/k8s-resource-workload-lab1:0.2
 ```
 
-In another terminal:
+Update the image in `k8s/deployment.yaml` if you use another registry.
 
-```bash
-curl http://localhost:3000/health
-curl http://localhost:3000/status
-curl 'http://localhost:3000/work/cpu?seconds=20'
-curl -X POST 'http://localhost:3000/work/memory?mib=256&holdSeconds=45'
-curl http://localhost:3000/status
-curl -X POST http://localhost:3000/work/release
-```
-
-## 2. Push to Docker Hub
-
-Replace `YOUR_DOCKERHUB_USERNAME` with your Docker Hub username.
-
-```bash
-docker login
-docker build -t YOUR_DOCKERHUB_USERNAME/k8s-resource-workload-lab:v1 .
-docker push YOUR_DOCKERHUB_USERNAME/k8s-resource-workload-lab:v1
-```
-
-Update the image field in `k8s/deployment.yaml` with the same image name.
-
-## 3. Deploy to Kubernetes
+## 2. Deploy
 
 ```bash
 kubectl apply -f k8s/namespace.yaml
 kubectl apply -f k8s/deployment.yaml
 kubectl apply -f k8s/service.yaml
 kubectl get pods -n resource-lab -w
-kubectl get svc -n resource-lab
 kubectl logs deployment/workload-lab -n resource-lab
 ```
 
-The sample Deployment requests `500m` CPU and `512Mi` memory, with limits of `2` CPU and `768Mi` memory. Check that your node has enough **allocatable** resources before deploying.
+The application validates requests at startup using the Kubernetes Downward API. It requires at least **500m CPU request** and **512Mi memory request**. If either request is below the minimum, the process exits with code 1 and Kubernetes will restart it (typically `CrashLoopBackOff`). This is intentional lab behavior.
 
-Access it through `http://WORKER_NODE_IP:30080` if NodePort traffic is allowed, or use:
+## 3. Test startup validation failures
+
+Edit `k8s/deployment.yaml`, then apply it. Change only one request at a time.
+
+* CPU failure: `requests.cpu: 100m`, memory request `512Mi`.
+* Memory failure: CPU request `500m`, `requests.memory: 256Mi`.
+* Success: CPU request `500m`, memory request `512Mi` or higher.
+
+```bash
+kubectl apply -f k8s/deployment.yaml
+kubectl get pods -n resource-lab
+kubectl logs deployment/workload-lab -n resource-lab --previous
+```
+
+Note: requests are scheduler reservations. The app deliberately checks the request values; Kubernetes does not normally fail an application merely because a request is small. A low CPU **limit** causes throttling, not a startup failure.
+
+## 4. Generate real CPU load
 
 ```bash
 kubectl port-forward -n resource-lab svc/workload-lab 3000:3000
-```
-
-Then use `http://localhost:3000`.
-
-## 4. Generate workload and observe
-
-```bash
-# Watch live usage in another terminal
+curl 'http://localhost:3000/work/cpu?seconds=25'
 kubectl top pod -n resource-lab
-kubectl top node
-
-# Generate CPU load for 30 seconds
-curl 'http://localhost:3000/work/cpu?seconds=30'
-
-# Allocate 300 MiB for 60 seconds
-curl -X POST 'http://localhost:3000/work/memory?mib=300&holdSeconds=60'
-
-# Inspect process memory and retained allocation
-curl http://localhost:3000/status
 ```
 
-`kubectl top` requires Metrics Server to be installed and working. The workload endpoints need to be called; the resource requests alone do not make the process consume CPU or RAM.
+The CPU endpoint uses a worker thread to perform CPU-intensive calculations for up to 60 seconds. Try a CPU limit of `100m` with a valid `500m` request, then compare with a `1` CPU limit. A low limit should throttle the job; it should not cause request-validation failure.
 
-## 5. Student experiments
+## 5. Generate real memory load
 
-1. Start with requests `500m` CPU / `512Mi` memory and limits `2` CPU / `768Mi`. Generate CPU and memory load and observe `kubectl top pod`.
-2. Lower the CPU limit to `250m`, run the CPU endpoint, and compare completion time. CPU limits cause throttling; they do not normally cause `CrashLoopBackOff`.
-3. Lower the memory limit to `256Mi`, then request a `300Mi` allocation. Observe whether the container is OOM-killed. The exact result depends on runtime overhead and kernel memory accounting; use a disposable lab.
-4. Set requests higher than node allocatable capacity. Observe `Pending` and inspect `kubectl describe pod` for `FailedScheduling` / `Insufficient cpu` / `Insufficient memory`.
-5. Restore the original resource values and verify the workload completes.
-
-## Important Kubernetes concepts
-
-- **Requests** are used by the scheduler for placement and influence resource guarantees/weighting. They are not a hard cap on runtime consumption.
-- **CPU limits** throttle CPU usage.
-- **Memory limits** can result in an OOM kill when the container exceeds its cgroup memory limit.
-- **Pending** due to insufficient allocatable resources is different from **OOMKilled** or **CrashLoopBackOff**.
-
-See the official Kubernetes documentation:
-- https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
-- https://kubernetes.io/docs/concepts/workloads/pods/downward-api/
-
-## Cleanup
+With the Deployment's memory request and limit both set to `512Mi` (request must not exceed limit), start a memory allocation: 
 
 ```bash
-kubectl delete namespace resource-lab
+curl -X POST 'http://localhost:3000/work/memory?mib=600&holdSeconds=90'
+kubectl get pods -n resource-lab -w
+kubectl describe pod -n resource-lab -l app=workload-lab
 ```
+
+This deliberately attempts to retain 600MiB, exceeding the 512Mi container memory limit; the container may be OOMKilled. This test is intentionally disruptive and should be run only in a disposable training namespace. If the pod survives due to environment-specific memory accounting, inspect `kubectl top pod` and increase the requested workload in small increments (the app caps it at 600MiB).
+
+To release memory before expiry (if the process is still alive):
+
+```bash
+curl -X POST http://localhost:3000/work/release
+```
+
+## 6. Observe
+
+```bash
+kubectl top pod -n resource-lab
+kubectl describe pod -n resource-lab -l app=workload-lab
+kubectl get events -n resource-lab --sort-by=.lastTimestamp
+kubectl logs deployment/workload-lab -n resource-lab --previous
+```
+
+## Endpoints
+
+* `GET /` - instructions
+* `GET /health` - health check
+* `GET /status` - request values and process memory metrics
+* `GET /work/cpu?seconds=20` - bounded CPU work (1-60 seconds)
+* `POST /work/memory?mib=256&holdSeconds=30` - allocate and retain memory (1-600MiB, 1-120 seconds; total cap 600MiB)
+* `POST /work/release` - release retained allocations
+
+The service uses no authentication. Do not expose it publicly or run it on production workloads.

@@ -6,8 +6,23 @@ const crypto = require('node:crypto');
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const MAX_CPU_SECONDS = 60;
-const MAX_MEMORY_MIB_PER_REQUEST = 400;
-const MAX_RETAINED_MIB = 400;
+const MAX_MEMORY_MIB_PER_REQUEST = 600;
+const MAX_RETAINED_MIB = 600;
+const MIN_CPU_REQUEST_M = 500;
+const MIN_MEMORY_REQUEST_MI = 512;
+
+// Validate Kubernetes resource requests before opening the HTTP port.
+// Downward API values are numeric because the Deployment uses divisors 1m and 1Mi.
+const configuredCpuRequest = Number(process.env.CPU_REQUEST);
+const configuredMemoryRequest = Number(process.env.MEMORY_REQUEST);
+if (!Number.isFinite(configuredCpuRequest) || configuredCpuRequest < MIN_CPU_REQUEST_M) {
+  console.error(`[STARTUP FAILED] CPU request is ${process.env.CPU_REQUEST || 'missing'}m; minimum required is ${MIN_CPU_REQUEST_M}m.`);
+  process.exit(1);
+}
+if (!Number.isFinite(configuredMemoryRequest) || configuredMemoryRequest < MIN_MEMORY_REQUEST_MI) {
+  console.error(`[STARTUP FAILED] Memory request is ${process.env.MEMORY_REQUEST || 'missing'}Mi; minimum required is ${MIN_MEMORY_REQUEST_MI}Mi.`);
+  process.exit(1);
+}
 const retained = new Map();
 let retainedBytes = 0;
 let activeCpuJobs = 0;
@@ -113,6 +128,6 @@ app.post('/work/release', (_req, res) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Workload lab listening on port ${PORT}`);
-  console.log(`CPU request: ${process.env.CPU_REQUEST || 'not supplied'}`);
-  console.log(`Memory request: ${process.env.MEMORY_REQUEST || 'not supplied'}`);
+  console.log(`CPU request: ${configuredCpuRequest}m (minimum ${MIN_CPU_REQUEST_M}m)`);
+  console.log(`Memory request: ${configuredMemoryRequest}Mi (minimum ${MIN_MEMORY_REQUEST_MI}Mi)`);
 });

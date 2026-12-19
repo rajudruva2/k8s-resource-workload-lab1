@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: workload-lab
-          image: rajvam6806/k8s-resource-workload-lab:0.1
+          image: rajvam6806/k8s-resource-workload-lab1:0.2
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -38,8 +38,8 @@ spec:
               cpu: "500m"
               memory: "512Mi"
             limits:
-              cpu: "2"
-              memory: "768Mi"
+              cpu: "1"
+              memory: "512Mi"
           readinessProbe:
             httpGet:
               path: /health
