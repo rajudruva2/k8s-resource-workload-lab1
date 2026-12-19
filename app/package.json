@@ -1,0 +1,9 @@
+{
+  "name": "k8s-resource-workload-lab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A bounded CPU and memory workload simulator for Kubernetes resource-management labs",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "express": "^5.1.0" }
+}
