@@ -35,10 +35,10 @@ spec:
                   divisor: 1Mi
           resources:
             requests:
-              cpu: "500m"
-              memory: "512Mi"
+              cpu: "300m"
+              memory: "400Mi"
             limits:
-              cpu: "1"
+              cpu: "500"
               memory: "512Mi"
           readinessProbe:
             httpGet:
