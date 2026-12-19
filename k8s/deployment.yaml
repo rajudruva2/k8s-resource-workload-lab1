@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: workload-lab
-          image: YOUR_DOCKERHUB_USERNAME/k8s-resource-workload-lab:v1
+          image: rajvam6806/k8s-resource-workload-lab:0.1
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
